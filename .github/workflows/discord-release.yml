@@ -1,77 +1,173 @@
 name: Discord Launcher Update
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Update version"
-        required: true
-        default: "1.0.0"
-      changes:
-        description: "What's new in this update?"
-        required: true
-        default: "Performance improvements and bug fixes"
-
   push:
     branches:
       - main
+
+  release:
+    types: [published]
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   discord-update:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Send Discord notification
+      - name: Generate and Send Update
+        uses: actions/github-script@v7
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-          VERSION: ${{ inputs.version || 'New Update' }}
-          CHANGES: ${{ inputs.changes || 'New GitHub update available.' }}
-          REPO: ${{ github.repository }}
-          COMMIT: ${{ github.sha }}
-        run: |
-          if [ -z "$DISCORD_WEBHOOK" ]; then
-            echo "ERROR: DISCORD_WEBHOOK secret is missing."
-            exit 1
-          fi
+        with:
+          script: |
+            const webhook = process.env.DISCORD_WEBHOOK;
 
-          PAYLOAD=$(jq -n \
-            --arg title "🚀 Launcher Update Available!" \
-            --arg version "$VERSION" \
-            --arg changes "$CHANGES" \
-            --arg repo "$REPO" \
-            --arg commit "$COMMIT" \
-            '{
-              embeds: [{
-                title: $title,
-                color: 5763719,
-                fields: [
-                  {
-                    name: "Version",
-                    value: $version,
-                    inline: true
-                  },
-                  {
-                    name: "Repository",
-                    value: $repo,
-                    inline: true
-                  },
-                  {
-                    name: "What is New",
-                    value: $changes
-                  },
-                  {
-                    name: "Commit",
-                    value: ("`" + $commit[0:7] + "`")
-                  }
-                ],
-                footer: {
-                  text: "Launcher Update System"
+            if (!webhook) {
+              throw new Error("DISCORD_WEBHOOK secret is missing");
+            }
+
+            const event = context.eventName;
+            const payload = context.payload;
+            const commits = payload.commits || [];
+
+            let version = "";
+            let title = "";
+            let description = "";
+            let fixes = [];
+            let features = [];
+            let improvements = [];
+            let other = [];
+            let changedFiles = [];
+
+            const short = context.sha.substring(0, 7);
+
+            if (event === "release") {
+              version = payload.release.tag_name;
+              title = "🚀 New Launcher Release!";
+              description = payload.release.body ||
+                "A new launcher release has been published.";
+            } else {
+              version = "Build " + short;
+              title = "🔔 Launcher Update Detected!";
+
+              const messages = commits.map(c =>
+                c.message.split("\n")[0]
+              );
+
+              for (const c of commits) {
+                changedFiles.push(
+                  ...(c.added || []),
+                  ...(c.modified || []),
+                  ...(c.removed || [])
+                );
+              }
+
+              for (const msg of messages) {
+                if (/fix|bug|patch|repair|resolve/i.test(msg)) {
+                  fixes.push(msg);
+                } else if (/feat|add|new|implement/i.test(msg)) {
+                  features.push(msg);
+                } else if (/improv|optim|update|upgrade|refactor/i.test(msg)) {
+                  improvements.push(msg);
+                } else {
+                  other.push(msg);
                 }
-              }]
-            }')
+              }
 
-          curl -fsS -H "Content-Type: application/json" \
-            -d "$PAYLOAD" "$DISCORD_WEBHOOK"
+              if (commits.length === 0) {
+                other.push("Manual workflow run.");
+              }
+
+              description = "Automatically detected GitHub changes.";
+            }
+
+            const uniqueFiles = [...new Set(changedFiles)];
+
+            const limit = (arr) =>
+              arr.length
+                ? arr.slice(0, 10).map(x => "• " + x).join("\n").slice(0, 1024)
+                : "None detected";
+
+            const fields = [
+              {
+                name: "📦 Version",
+                value: version,
+                inline: true
+              },
+              {
+                name: "📁 Repository",
+                value: context.repo.owner + "/" + context.repo.repo,
+                inline: true
+              }
+            ];
+
+            if (event === "release") {
+              fields.push({
+                name: "📝 Release Notes",
+                value: description.slice(0, 1024)
+              });
+            } else {
+              fields.push(
+                {
+                  name: "✨ New Features",
+                  value: limit(features)
+                },
+                {
+                  name: "🐛 Bug Fixes",
+                  value: limit(fixes)
+                },
+                {
+                  name: "⚡ Improvements",
+                  value: limit(improvements)
+                },
+                {
+                  name: "📋 Other Changes",
+                  value: limit(other)
+                },
+                {
+                  name: "📂 Changed Files",
+                  value: uniqueFiles.length
+                    ? uniqueFiles.slice(0, 15).map(x => "• " + x).join("\n").slice(0, 1024)
+                    : "No file information available"
+                }
+              );
+            }
+
+            fields.push({
+              name: "🔗 GitHub",
+              value: `[View Repository](https://github.com/${context.repo.owner}/${context.repo.repo})`
+            });
+
+            const embed = {
+              title,
+              description,
+              color: event === "release" ? 5763719 : 3447003,
+              fields,
+              footer: {
+                text: "Automatic Launcher Update System"
+              },
+              timestamp: new Date().toISOString()
+            };
+
+            const response = await fetch(webhook, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                username: "Launcher Updates",
+                embeds: [embed]
+              })
+            });
+
+            if (!response.ok) {
+              throw new Error(
+                "Discord webhook failed: " + response.status
+              );
+            }
+
+            console.log("Discord update sent successfully!");
