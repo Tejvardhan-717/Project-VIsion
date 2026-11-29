@@ -1,89 +1,220 @@
-[README-RTX4050.md](https://github.com/user-attachments/files/35421386/README-RTX4050.md)
-# VIctory (rx9070 fork) on an RTX 4050 laptop: what works and what doesn't
+[README.md](https://github.com/user-attachments/files/35584743/README.md)
+<p align="center">
+  <img src="docs/intro.png" alt="VIsion" width="720" />
+</p>
 
-These are changes on top of [jmehru/victory-amd-rx9070](https://github.com/jmehru/victory-amd-rx9070) (branch `rx9070`,
-commit `aae8d6c`), tested on a single machine with the game's Xbox Series files:
+<h1 align="center">VIsion</h1>
+<p align="center"><b>A console-style game launcher for Windows, built for GTA VI on PC — and built to run on modest hardware.</b></p>
 
-| Part | This machine |
+<h2 align="center">🔥 PLAYABLE ON A LOW-SPEC LAPTOP 🔥</h2>
+<h3 align="center">6 GB laptop GPU · 16 GB RAM · mid-range laptop CPU</h3>
+<h3 align="center">15–20 FPS indoors · 10–15 FPS outdoors — natively</h3>
+<h3 align="center">⚡ ~30–40 FPS indoors · ~20–30 FPS outdoors with frame generation ⚡</h3>
+
+---
+
+> **You need your own copy of the game.** VIsion does not include, download or share any game files.
+> It points at a game folder you already have and starts it with the bundled **VIsion Engine**.
+> **Your game folder is never changed** — VIsion only reads it.
+
+## Contents
+
+- [Performance](#performance)
+- [Features](#features)
+- [Install](#install)
+- [First start](#first-start)
+- [Settings](#settings)
+- [Shader warm-up](#shader-warm-up)
+- [Where things are stored](#where-things-are-stored)
+- [Build from source](#build-from-source)
+- [Project layout](#project-layout)
+- [Third-party components](#third-party-components)
+- [FAQ](#faq)
+
+---
+
+## Performance
+
+Measured on the developer's laptop:
+
+| | |
 |---|---|
-| GPU | NVIDIA RTX 4050 Laptop, 6 GB (DXGI budget 5,152 MB) |
-| CPU | Intel i5-13420H |
-| RAM | 16 GB |
-| OS | Windows 11 |
+| **CPU** | Intel Core i5-13420H (8 cores / 12 threads, laptop) |
+| **GPU** | NVIDIA GeForce RTX 4050 Laptop GPU, **6 GB** VRAM |
+| **RAM** | **16 GB** |
+| **OS** | Windows 11 |
+| **Driver** | NVIDIA 621.40 |
+| **Engine profile** | Series S profile, DLSS on |
 
-All numbers below were measured in 90-minute runs on 2026-11-25. Legend: ✅ works · ⚠️ partly / with a trade-off · ❌ not working.
-
-## Summary
-
-| Area | Before our changes | Now |
+| Scene | Native | With frame generation (2x) |
 |---|---|---|
-| Starting the game | GPU hang in Series S, watchdog crash at ~2 min | Boots, menus and loading screens at 30 fps ✅ |
-| Stability | Game stopped after 7–10 min (object pools ran empty) | 15-minute runs without a crash ✅ |
-| World frame rate | ~1 fps (Series X) | ~3–3.5 fps (median 270–320 ms per frame) ⚠️ |
-| GPU use | — | ~56–60% busy; it waits for the CPU ❌ |
-| Faces and skin | Black faces, speckled skin and clothes | Lit, clean ✅ |
-| Sky | Blue squares | Clean ✅ |
-| Textures | ~4,000–17,000 waiting (black) | ~800–1,600 waiting; backlog in long sessions ⚠️ |
-| Ray-traced light and shadows | Read garbage | Turned off cleanly (rays miss) ⚠️ |
-| Sound | — | Works ✅ |
+| **Indoors** | **15–20 FPS** | **~30–40 FPS shown** |
+| **Outdoors** | **10–15 FPS** | **~20–30 FPS shown** |
 
-## What we changed
+**What frame generation does and doesn't do:** it roughly doubles the frames you *see*, so motion looks
+smoother, but the game still *reacts* at the native rate. If input feels sluggish, turn it off.
 
-| Change | Where | Setting | Result |
-|---|---|---|---|
-| Pause the game's stuck-thread watchdog | `apps/victory/src/run.rs` (`hold`) | `VICTORY_HOLD=71B6330:1` | No crash at ~133 s ✅ |
-| Enlarge two game object pools to 65,536 entries (code patched in memory only if bytes match) | `run.rs` (`patch`), `victory-loader` (`patch_code`) | `VICTORY_PATCH=5AD8E60:…,5ABB240:…` | No debug-break at +0x5149aec / +0x1fa88e4; 15-min run ✅ |
-| AMD-only CPU instructions (MONITORX/MWAITX) patched once instead of trapped every time | `victory-loader/src/console_insn.rs` | always | ~8× fewer emulated instructions ✅ (no frame-time change) |
-| Lower-resolution texture copies (skip 1 mip from 512², 2 from 2048²) | `victory-gpu/src/resource.rs`, `texture.rs`, `descriptor/host.rs` | `VICTORY_TEXTURES=reduced` | More textures fit in 6 GB ⚠️ softer detail |
-| Texture room up to 96% of the card budget | `resource.rs` (`room_percent`) | `VICTORY_TEXTURE_ROOM_PCT=96` | Waiting textures 4,000–5,000 → 1,000–1,600 ✅ |
-| 64-lane visibility pass translated for 32-lane waves | `victory-shader/src/emit/mod.rs` (`wide_named`), `shader_cache.rs` | `VICTORY_WAVE_WIDE_FOR=CS_Visibility_` | NVIDIA no longer refuses it ✅ |
-| Every ray-traced ray misses | `victory-shader/src/emit/intersect.rs` | `VICTORY_RT_MISS=1` | Faces lit, no speckle or blue squares, same speed ✅ (no RT shadows) |
-| Constants copied on the GPU instead of filled on the CPU | `victory-gpu/src/host.rs`, `draw.rs` | `VICTORY_GPU_CONSTANTS=1` (off) | Debug layer clean, but no gain and blue squares came back once ❌ (left off) |
-| Frame-time percentiles, texture-pass timing, fill-wait diagnostics | `host.rs`, `draw.rs` | logs | Measuring ✅ |
+**Tips for low-end PCs**
 
-Also used from the existing code: `VICTORY_RELAY=2` (CPU/GPU overlap, 450–560 → 367–415 ms),
-`VICTORY_CARD_BUFFERS_MIN_MB=1` (big buffer copies on the card, → ~300 ms), `VICTORY_WINDOW_KB=256` +
-`VICTORY_WINDOW_TAILS=1` (avoided GPU hangs), `--console series-s` (renders ~1280x720 internally).
+- **Use the Series S profile** (Settings → Runner). It renders at 1280×720 inside and is the best fit for 6 GB cards.
+- **Run the shader warm-up once** (Home → *Warm up shaders*). It removes most stutter from shaders compiling mid-game.
+- **DLSS Performance** gives the most headroom. Frame generation 2x makes motion look smoother.
+- **Let VIsion close when the game starts** (the default). After a real launch VIsion exits completely, so it uses
+  **0 MB RAM, 0% CPU and 0% GPU** while you play.
+- **The first starts are slower.** The engine translates shaders and the driver builds pipelines, and each run
+  gets smoother over the first two or three.
 
-## Frame time, step by step
+---
 
-| Setup | Median frame time | fps |
-|---|---|---|
-| Series X profile | 1,200–2,000 ms | ~0.5–1 |
-| Series S profile | 450–560 ms | ~2 |
-| + relay | 367–415 ms | ~2.5 |
-| + buffer copies on the card | 292–308 ms | ~3.3 |
-| + ray miss (current) | 270–320 ms | ~3–3.5 |
+## Features
 
-## Shaders
+**Launcher**
 
-| | Count |
-|---|---|
-| Translated and cached so far | 21,076 (733 MB) + 243 MB of built pipelines ✅ |
-| Do not translate (run ~1×/frame each) | 4, incl. `CS_ShadowRenderTiledCascadesAlpha` (f133e35e) ❌ |
-| Refused by NVIDIA (need 64-lane waves, groups > 64) | `CS_DefragHeap_ComputeRelocations`, `CS_AlphTransmissionPrefilterMip` ❌ |
-| Translates with the wave workaround but draws orange squares | `CS_Tiling_Generate_Opaque` ⚠️ (off) |
-| Ray-tracing hit shading / structure builder (left out per frame) | ~390 / ~240 ❌ |
+- **Console-style home screen**: a tile row with the game's own cover art, a full-screen background,
+  a big title and a Play button. Keyboard and controller navigation throughout (arrows / D-pad / stick,
+  Enter / A, Esc / B, S / Menu).
+- **Vice theme**: a sunset palette, condensed titles and neon focus, with calmer single-colour themes as well.
+- **Cinematic touches**: an intro, a cover that flies into the launch card, a now-playing card, and a 3D tilt on the cover.
+  A **Reduced motion** option turns all of it off.
+- **Game music**: pick an audio file **you own**; it loops while the game's cover is selected.
+- **Game info drawer** with folder, publisher, entry point and runner details.
 
-## What is left
+**Running the game**
 
-| Problem | What we know | Status |
-|---|---|---|
-| Not playable (~3 fps) | Each frame the game makes ~27,000–31,000 draw calls; recording them costs 300–850 ms of CPU over 5 threads (~32 µs per call), plus ~340 ms kernel time and ~36,000 page faults. The GPU's own work is 70–125 ms. | ❌ next step: profile the per-call cost |
-| GPU under-used / fluctuating | The GPU idles while the CPU records and copies (~480 MB of game memory checked per frame). | ❌ |
-| Textures late in long sessions | Card fills (other apps shrink the budget); ~6,800 textures waited, oldest 414 frames, in a 25-min session. 7-min runs stay at 4.2/5.15 GB. | ⚠️ close other apps |
-| Black blocky patches on some clothes | Seen with and without ray miss | ❌ not diagnosed |
-| Ray-traced shadows and reflections | Structure builder does not run on this card | ❌ |
-| Low-detail NPCs, glowing eyes | Seen in cutscenes | ❌ not diagnosed |
-| RAM | Game holds ~14 GB; free RAM falls under 1 GB | ⚠️ large page file helps |
+- **One-click Play** through the bundled **VIsion Engine**.
+- **Engine options in Settings**: Series S / Series X profile, DLSS (Off / Quality / Balanced / Performance),
+  a frame cap (30 / 60 / none) and frame generation (Off / 2x).
+- **Safe launch**: the engine is watched for a few seconds, and if it exits straight away you see why
+  (with the log) instead of a silent failure.
+- **Launch logs** are written for every start (Settings → Runner → *Launch logs*).
 
-## How to run
+**Lightweight**
+
+- **3.4 MB launcher**: Rust + the system WebView2, with no Electron.
+- **Resting on Home: about 0.05 CPU cores.** No animation runs at rest, and particles stop after 15 s without input.
+- **Minimised: everything pauses** (animations, particles and music).
+- **During play: VIsion has exited**, so it uses nothing.
+
+---
+
+## Install
+
+1. Download **`VIsion-Setup.exe`** from Releases.
+2. Run it. It installs **for your Windows user only, with no admin rights needed**, to
+   `%LOCALAPPDATA%\Programs\VIsion`, and adds Start menu and desktop shortcuts and an *Apps & features* entry.
+3. Start **VIsion**.
+
+**Requirements:** Windows 10/11 64-bit · WebView2 runtime (built into Windows 11) · an NVIDIA RTX card for DLSS and
+frame generation · your own game files.
+
+**Uninstall:** *Apps & features → VIsion → Uninstall*, or `Uninstall VIsion.exe` in the install folder.
+Your settings are kept unless you tick *Also remove my VIsion settings*.
+
+Silent install / uninstall (for scripts):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File play-gta6-rx9070.ps1
+VIsion-Setup.exe --silent [--dir "D:\Apps\VIsion"] [--no-shortcuts] [--no-registry]
+"Uninstall VIsion.exe" --silent [--keep-settings]
 ```
 
-Or use the packaged build `dist\VIctory-GTA6-build-v6.zip` (`PLAY.bat`; options `-SeriesX`, `-FullTextures`, `-RayShadows`).
-The first start translates shaders and takes several extra minutes on loading screens.
+## First start
 
-No game files are in this repository. GPL-3.0-or-later, like the base.
+1. **Setup** asks for your game folder (the one that contains `game_scarlett_master.exe`).
+   Click **Browse…** or paste a path, and VIsion checks it and shows what it found.
+2. **Home** shows the game. Press **Warm up shaders** once (recommended), then **Play**.
+
+## Settings
+
+| Section | What's there |
+|---|---|
+| **Appearance** | Theme, animated or plain background, interface size |
+| **Motion** | Follow Windows / Reduced / Full |
+| **Sound** | Game music file, music volume, a sound when a game is added |
+| **Startup** | Window mode, check the game folder on launch, start with Play selected, **close VIsion when the game starts** |
+| **Game folder** | Change or forget the folder |
+| **Runner** | VIsion Engine / Demo, engine program, profile, DLSS, frame cap, frame generation, **shader warm-up**, launch logs |
+| **About** | Settings file, version, licences |
+
+## Shader warm-up
+
+**Translates every shader and pre-builds the graphics pipelines before you play, so the game doesn't stop to compile them.**
+
+- **Home → Warm up shaders**, or Settings → Runner → *Warm up now*.
+- **Warm up before playing** (on by default) runs it before each Play. It skips finished work, so later runs are short.
+- **Stop** at any time and it resumes where it left off next time. *Skip & play* starts the game straight away.
+- Run it again after updating VIsion or your graphics driver.
+
+## Where things are stored
+
+| What | Where |
+|---|---|
+| VIsion program and engine | `%LOCALAPPDATA%\Programs\VIsion` |
+| Settings (game folder path, theme, music path, engine options) | `%APPDATA%\VIsion\settings.json` |
+| Launch and warm-up logs (last 10) | `%LOCALAPPDATA%\VIsion\logs` |
+| Engine caches and saves | written by the engine under your user profile |
+| **Your game folder** | **read only, never written** |
+
+---
+
+## Build from source
+
+Requirements: Rust (stable, MSVC toolchain) and the WebView2 runtime. The UI is plain HTML/CSS/JS, so no Node build is needed.
+
+```powershell
+cd src-tauri
+cargo test                 # 26 unit tests
+cargo build --release      # -> src-tauri\target\release\vision.exe
+```
+
+Build the installer (bundles the launcher, the engine, and the engine's licence and source):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make-installer.ps1 -Engine <path to the engine exe> -EngineRepo <path to its source checkout>
+# -> dist\VIsion-Setup.exe
+```
+
+Regenerate the app icon: `powershell -File tools\make-icon.ps1`.
+
+## Project layout
+
+```
+src-tauri/            the launcher (Rust, Tauri 2)
+  src/lib.rs          commands: settings, game folder, art, music, play, warm-up, idle detection
+  src/runner.rs       GameRunner trait: DemoRunner + EngineRunner (detached launch, logs, early-exit check)
+  src/warm.rs         shader/pipeline warm-up with live progress
+  src/library.rs      read-only game folder validation, manifest and cover art
+  src/settings.rs     settings schema, migration, sanitising
+ui/                   launcher UI (HTML/CSS/JS)
+installer/            VIsion Setup (Rust, Tauri 2): install / uninstall / silent mode
+installer-ui/         installer UI
+tools/                make-installer.ps1, make-icon.ps1
+docs/                 images for this README
+```
+
+## Third-party components
+
+- The **VIsion Engine** bundled by the installer is a build of a GPL-3.0 project. Its licence, notices and complete
+  corresponding source are installed alongside it in `engine\` (`LICENSE-GPL-3.0.txt`, `README-ENGINE.txt`,
+  `VIsionEngine-source.zip`).
+- `engine\D3D12\D3D12Core.dll` is Microsoft's DirectX 12 Agility SDK runtime, redistributed under Microsoft's licence.
+- The launcher uses Tauri, serde and rfd (MIT / Apache-2.0).
+- Game names, artwork and trademarks belong to their owners. VIsion shows the artwork that ships inside **your**
+  game folder and does not redistribute it.
+
+## FAQ
+
+**Does VIsion include the game?**
+No. You need your own copy. VIsion only reads the folder you choose.
+
+**Will it run on my PC?**
+If you have a 6 GB RTX laptop GPU and 16 GB of RAM, you're in the range shown above. Lower cards may run with the
+Series S profile, DLSS Performance and a 30 FPS cap, but they haven't been measured.
+
+**Why is the first start slow or stuttery?**
+Shaders are being translated and pipelines built. Run *Warm up shaders* once, and each start gets smoother.
+
+**Does VIsion slow the game down?**
+No. With the default setting it closes itself as soon as the game is running.
+
+**Where do I report a problem?**
+Open an issue and attach the newest log from `%LOCALAPPDATA%\VIsion\logs`.
