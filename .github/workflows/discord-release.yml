@@ -1,0 +1,70 @@
+name: Discord Launcher Updates
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send update to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          VERSION: ${{ github.event.release.tag_name }}
+          TITLE: ${{ github.event.release.name }}
+          NOTES: ${{ github.event.release.body }}
+          URL: ${{ github.event.release.html_url }}
+        run: |
+          python - <<'PY'
+          import os
+          import json
+          import urllib.request
+
+          version = os.environ["VERSION"]
+          title = os.environ.get("TITLE") or version
+          notes = os.environ.get("NOTES") or "No release notes provided."
+          url = os.environ["URL"]
+          webhook = os.environ["WEBHOOK"]
+
+          embed = {
+              "title": f"🚀 {title} is out!",
+              "description": notes[:4000],
+              "url": url,
+              "color": 5793266,
+              "fields": [
+                  {
+                      "name": "📦 Version",
+                      "value": version,
+                      "inline": True
+                  },
+                  {
+                      "name": "📥 Download",
+                      "value": f"[View Release]({url})",
+                      "inline": True
+                  }
+              ],
+              "footer": {
+                  "text": "Project Vision • Launcher Updates"
+              }
+          }
+
+          payload = {
+              "username": "Project Vision Updates",
+              "embeds": [embed]
+          }
+
+          request = urllib.request.Request(
+              webhook,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+
+          with urllib.request.urlopen(request) as response:
+              print("Discord announcement sent:", response.status)
+          PY
