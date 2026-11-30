@@ -4,7 +4,7 @@
 </p>
 
 <h1 align="center">VIsion</h1>
-<p align="center"><b>A console-style game launcher for Windows, built for GTA VI on PC — and built to run on modest hardware.</b></p>
+<p align="center"><b>A console-style game launcher for Windows, built for XBOX games on PC — and built to run on modest hardware.</b></p>
 
 <h2 align="center">🔥 PLAYABLE ON A LOW-SPEC LAPTOP 🔥</h2>
 <h3 align="center">6 GB laptop GPU · 16 GB RAM · mid-range laptop CPU</h3>
